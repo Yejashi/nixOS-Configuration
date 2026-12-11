@@ -12,13 +12,13 @@
     # OpenCode 2 comes from upstream's own flake: nixpkgs only packages the 1.x
     # line. Pinned to a release tag rather than the dev branch, which moves
     # several times a day. Bump the tag to upgrade.
-    opencode.url = "github:anomalyco/opencode/v2.0.26";
+    opencode.url = "github:anomalyco/opencode/v2.2.5";
 
     # Hermes Agent (CLI + Electron desktop) from Nous Research's own flake;
     # not in nixpkgs. Pinned to a release tag, same reasoning as opencode.
     # Its nixpkgs is left alone: the package is built against the uv2nix lock
     # upstream tests with, and following ours would just invite breakage.
-    hermes-agent.url = "github:NousResearch/hermes-agent/v2026.9.24";
+    hermes-agent.url = "github:NousResearch/hermes-agent/v0.22.6";
 
     home-manager = {
       url = "github:nix-community/home-manager/release-26.05";
@@ -50,6 +50,11 @@
       flake = false;
     };
 
+    # triX host module: Hermes MCP servers + skills, the triX app, timers.
+    # git+file copies only files git tracks: commit triX changes, then
+    # `nix flake update trix`.
+    trix.url = "git+file:///home/yejashi/Documents/repos/triX";
+
   };
 
   outputs = { self, nixpkgs, nixpkgs-unstable, opencode, home-manager, ... }@inputs:
@@ -63,10 +68,19 @@
             inherit system;
             config = prev.config;
           };
+          upstreamOpencode = opencode.packages.${system}.default;
+          # OpenCode 2.2.5's published flake has a stale fixed-output hash for
+          # its Bun dependency tree. Keep the upstream package and replace only
+          # the hash Nix reports for this immutable release.
+          opencodeNodeModules = upstreamOpencode.node_modules.override {
+            hash = "sha256-+GgLX4lq8fPOJVoDGp220uiCTLB0ZwrBkcNo36q9MZU=";
+          };
         in
         {
           # OpenCode 2 from upstream: see the opencode input above.
-          opencode = opencode.packages.${system}.default;
+          opencode = upstreamOpencode.override {
+            node_modules = opencodeNodeModules;
+          };
 
           # Stable's llama-cpp is built CPU-only (GGML_VULKAN=FALSE) and is
           # ~1400 commits behind, missing flags this host's config relies on
@@ -74,24 +88,10 @@
           # no ROCm support in nixpkgs, so Vulkan is the only GPU backend.
           llama-cpp-vulkan = unstable.llama-cpp-vulkan;
 
-          # Stable's T3 Code is 0.0.24 and this is a fast-moving 0.0.x app;
+          # Stable's T3 Code lags behind this fast-moving app;
           # its OpenCode provider is what reaches the tellico models.
           # Electron leaf, nothing links against it.
-          #
-          # The package sets dontPatchELF, so node-pty's vendored prebuilt has
-          # no way to find libstdc++. The backend dies on startup when it fails
-          # to load, and the app never opens a window. RPATH rather than
-          # LD_LIBRARY_PATH on the wrapper, which would leak into every agent
-          # and terminal T3 Code spawns. Drop this once nixpkgs patches it.
-          t3code = unstable.t3code.override {
-            t3code-unwrapped = unstable.t3code.unwrapped.overrideAttrs (old: {
-              postFixup = (old.postFixup or "") + ''
-                find "$out"/libexec/t3code -type f \
-                  -path '*/node-pty/prebuilds/linux-x64/pty.node' \
-                  -exec patchelf --add-rpath ${unstable.lib.makeLibraryPath [ unstable.stdenv.cc.cc.lib ]} {} +
-              '';
-            });
-          };
+          t3code = unstable.t3code;
 
           # Panel Colorizer plasmoid (compiled plugin, loaded by plasmashell)
           # must match the unstable Plasma in plasmaOverlay. It lives here,
@@ -115,6 +115,21 @@
           };
 
           gnome-ext-hanabi = prev.callPackage ../users/yejashi/pkgs/hanabi.nix { src = inputs.hanabi; };
+
+          # Zotero 9 pins firefox-esr-140 (Gecko 140). Stable's buildMozillaMach
+          # selects nss_esr_3_125 (NSS 3.125.1) for any Firefox < 154, but Firefox
+          # 140's source predates NSS 3.125's mozpkix API change (CheckRevocation
+          # gained a parameter; NetscapeStepUpMatchesServerAuth was removed) and
+          # fails to compile against it. Rebuild it against nss_esr (NSS 3.112.5),
+          # the NSS Firefox 140 was built against before the 3.125 bump. Nothing
+          # else in this config builds a Firefox < 154, so only zotero's
+          # firefox-esr-140 is affected.
+          firefox-esr-140-unwrapped = import (nixpkgs + "/pkgs/applications/networking/browsers/firefox/packages/firefox-esr-140.nix") {
+            inherit (prev) stdenv lib callPackage fetchurl nixosTests;
+            buildMozillaMach = opts: prev.callPackage (import (nixpkgs + "/pkgs/build-support/build-mozilla-mach/default.nix") opts) {
+              nss_esr_3_125 = prev.nss_esr;
+            };
+          };
         };
 
       # Plasma 6.7 from unstable: stable ships KWin 6.6, and Plastile needs
@@ -132,7 +147,15 @@
           };
         in
         {
-          kdePackages = unstable.kdePackages;
+          # The 26.05 Plasma module still includes kwin-x11 in its optional
+          # package list, but current Plasma removed that EOL package. Keep a
+          # harmless placeholder until the stable module catches up; Plasma's
+          # supported Wayland session comes from the rest of kdePackages.
+          kdePackages = unstable.kdePackages // {
+            kwin-x11 = prev.runCommand "kwin-x11-removed" { } ''
+              mkdir -p "$out"
+            '';
+          };
           # Compiled KWin effect: must match the KWin above.
           kde-rounded-corners = unstable.kde-rounded-corners;
           # Window decoration + Qt style plugins loaded by KWin and Qt apps:

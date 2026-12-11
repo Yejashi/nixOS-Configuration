@@ -47,8 +47,17 @@ Host *
   ControlPath ~/.ssh/control:%h:%p:%r
   ControlPersist 5m
 
-Host tellico
+# Since 2026-12-10 tellico.icl.utk.edu is only a jump host (no home directory,
+# so password only); the cluster head is tellico.cluster behind it, where the
+# key still works.
+Host tellico-gw
   HostName tellico.icl.utk.edu
+  User bbogale
+  PreferredAuthentications keyboard-interactive,password
+
+Host tellico
+  HostName tellico.cluster
+  ProxyJump tellico-gw
   User bbogale
   Port 22
   Compression=yes

@@ -18,6 +18,24 @@
 
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
+  # Keep the Nix store from growing without bound. `configurationLimit` below
+  # only prunes boot entries; it does not collect the store paths behind them,
+  # so without this the store accumulates every past generation indefinitely.
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 14d";
+  };
+
+  # Hard-link identical files in the store. Typically recovers 10-25% on a
+  # store that has built many closely-related derivations.
+  nix.settings.auto-optimise-store = true;
+
+  # Let standalone GStreamer tools discover plugins installed in the NixOS
+  # system profile, including dc1394src for industrial FireWire cameras.
+  environment.sessionVariables.GST_PLUGIN_SYSTEM_PATH_1_0 =
+    "/run/current-system/sw/lib/gstreamer-1.0";
+
 
 
   boot = {
@@ -26,6 +44,16 @@
     kernelPackages = pkgs.linuxPackages_6_12;
 
     initrd.kernelModules = [ "amdgpu" ];
+
+    # Bluetooth is the USB half of the RTL8852BE Wi-Fi/BT combo card. With
+    # mouse + keyboard + A2DP speaker on it, the controller hits firmware
+    # "RTL: hw err" and drops every link. Keep the BT side from autosuspending
+    # and the Wi-Fi side out of power-save, which upsets the shared coex logic.
+    extraModprobeConfig = ''
+      options btusb enable_autosuspend=0
+      options rtw89_core disable_ps_mode=y
+      options rtw89_pci disable_aspm_l1=y disable_aspm_l1ss=y
+    '';
 
     loader = {
       systemd-boot = {
@@ -321,6 +349,18 @@
   # device at boot. Accepted here because the side buttons are worthless
   # without it; revert this line first if boots start dragging.
   services.input-remapper.enableUdevRules = true;
+  # The daemon ignores an autoload for a device whose preset it already
+  # autoloaded in the last 15 s (upstream's "replug twice to escape a bad
+  # preset" hatch). The LIFT routinely connects, drops, and reconnects within
+  # ~3-5 s when it wakes, so the second -- real -- connect was being ignored
+  # and the side buttons stayed unmapped until the next sleep/wake cycle.
+  # 1 s still swallows udev's duplicate add events (~0.2 s apart).
+  services.input-remapper.package = pkgs.input-remapper.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      substituteInPlace inputremapper/daemon.py \
+        --replace-fail "threshold = 15" "threshold = 1"
+    '';
+  });
   services.flatpak.enable = true;
 
   # Docker, for the SWE-bench harness (~/Documents/repos/benchmarks/oc-bench).
@@ -414,6 +454,24 @@
     killall
     linuxPackages.v4l2loopback
     ffmpeg
+
+    # GStreamer command-line tools and the common codec/source/sink plugins.
+    # dc1394src, used by IIDC/DCAM industrial FireWire cameras, is in
+    # gst-plugins-bad and is built with libdc1394 support in nixpkgs.
+    gst_all_1.gstreamer
+    gst_all_1.gst-plugins-base
+    gst_all_1.gst-plugins-good
+    gst_all_1.gst-plugins-bad
+    gst_all_1.gst-plugins-ugly
+    gst_all_1.gst-libav
+
+    # FireWire cameras. The kernel side (firewire-ohci) autoloads when a
+    # controller is present, and systemd's udev rules give /dev/fw* of a camera
+    # to the "video" group. The user is already a member of that group.
+    dvgrab      # DV/HDV camcorders (AV/C)
+    libavc1394  # dvcont: camcorder transport control
+    libdc1394   # IIDC industrial cameras/webcams
+
     sshfs
     nix-ld
     python312

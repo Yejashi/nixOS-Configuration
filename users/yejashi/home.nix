@@ -209,6 +209,8 @@ in
 
     # programs.hermes-agent / services.hermes-agent, configured below.
     inputs.hermes-agent.homeManagerModules.default
+    # triX: MCP servers, skills and user services on top of Hermes.
+    inputs.trix.homeManagerModules.default
   ];
 
   home.sessionVariables = {
@@ -337,6 +339,15 @@ in
     # GUI over the agent CLIs. Uses opencode (wrapped above) for the tellico
     # models: pick a `tellico/...` model in the OpenCode provider.
     t3code
+    # Vendor desktop apps, repackaged from their official Linux .debs:
+    # Claude Desktop (chat, Claude Code, Cowork) and ChatGPT, which is where
+    # OpenAI ships the Codex app on Linux. Bump steps are in each file.
+    (callPackage ./pkgs/claude-desktop.nix { })
+    (callPackage ./pkgs/chatgpt-desktop.nix { })
+    # Chatbox AI: multi-provider chat client (nixpkgs, wraps the upstream
+    # AppImage). For the local models, add an OpenAI-compatible provider
+    # pointing at the llama.cpp server.
+    chatbox
     # pi shells out to npm to install its packages (tellico-agentic-setup's
     # pi-tellico needs it for Magic Context), and that repo's tests run on node.
     nodejs
@@ -705,6 +716,22 @@ in
       default = "qwen3.6-35b-a3b";
       context_length = 131072;
     };
+  };
+
+  # triX (~/Documents/repos/triX): the app on 127.0.0.1:5180, trix-ops and
+  # the vault as Hermes MCP servers, watch timer, nightly vault backup.
+  # After changing triX: `nix flake update trix`, switch, scripts/deploy.sh.
+  trix = {
+    enable = true;
+    # Fresh vault (scripts/bootstrap-vault.sh), its own private GitHub repo;
+    # the nightly backup commits and pushes it.
+    vaultPath = "${config.home.homeDirectory}/Documents/repos/trix-vault";
+    # Tailscale Serve (`tailscale serve --bg 5180`) for phone/laptop.
+    origin = "https://lab-pc.tail960ade.ts.net";
+    ownerLogin = "befikirteferi@gmail.com";
+    # Turn on once tokens are in ~/.config/trix/secrets.env:
+    # gateway.enable = true;
+    # connectors = { google = true; github = true; zotero = true; slack = false; };
   };
 
 
