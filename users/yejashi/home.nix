@@ -224,6 +224,19 @@ in
         ${appimage-run}/bin/appimage-run \
         /home/yejashi/HDD/AI/apps/LM-Studio-0.4.21-2-x64.AppImage "$@"
     '')
+    # Open WebUI Desktop. Its configuration (prompt, models, tools, skills,
+    # settings) lives in ~/Documents/repos/open-webui-config and is applied
+    # with `./owui apply`; `./owui install-desktop` installs or updates the
+    # AppImage in ~/Applications. NixOS cannot run AppImages directly, hence
+    # appimage-run. Its data (and its own Python) is in ~/.config/open-webui.
+    # That Python looks for CA certificates at /etc/ssl/cert.pem, which NixOS
+    # does not have, so every HTTPS request failed until SSL_CERT_FILE was set.
+    (writeShellScriptBin "open-webui-desktop" ''
+      exec env -u ELECTRON_RUN_AS_NODE \
+        SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+        ${appimage-run}/bin/appimage-run \
+        ${config.home.homeDirectory}/Applications/open-webui.AppImage --no-sandbox "$@"
+    '')
     (writeShellScriptBin "lms" ''
       exec /home/yejashi/.lmstudio/bin/lms "$@"
     '')
@@ -364,6 +377,18 @@ in
     icon = "applications-development";
     terminal = false;
     categories = [ "Development" "Utility" ];
+  };
+
+  # Launcher for the Open WebUI Desktop wrapper above. The icon is extracted
+  # from the AppImage by `./owui install-desktop`.
+  xdg.desktopEntries.open-webui = {
+    name = "Open WebUI";
+    comment = "Open WebUI Desktop (Tellico models)";
+    exec = "open-webui-desktop %U";
+    icon = "${config.home.homeDirectory}/.local/share/icons/hicolor/512x512/apps/open-webui.png";
+    terminal = false;
+    categories = [ "Network" "Chat" ];
+    settings.StartupWMClass = "Open WebUI";
   };
 
 
